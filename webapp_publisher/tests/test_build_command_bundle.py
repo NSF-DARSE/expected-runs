@@ -96,3 +96,20 @@ def test_schema_rejects_an_unjoined_session_with_pairs(tmp_path):
     out["sessions"][0]["status"] = "unjoined"
     with pytest.raises(ValueError, match="reason"):
         validate_command_pairs(out)
+
+
+def test_pull_by_identity_needs_no_connection_string(tmp_path, monkeypatch):
+    """The tag mirror signs in the same way as the upload: account URL plus identity."""
+    import webapp_publisher.build_command_bundle as bcb
+    made = {}
+
+    def fake_client(container, **kw):
+        made.update(kw, container=container)
+        return "client"
+    monkeypatch.setattr(bcb, "container_client", fake_client)
+    monkeypatch.setattr(bcb.cp, "pull_tag_sessions", lambda client, dest: 0)
+    out = build_command_section(tags_dir=str(tmp_path), pitch_roots=None, pull=True,
+                                account_url="https://acct.blob.core.windows.net")
+    assert made == {"container": "session-tags", "connection_string": None,
+                    "account_url": "https://acct.blob.core.windows.net"}
+    assert out["sessions"] == []

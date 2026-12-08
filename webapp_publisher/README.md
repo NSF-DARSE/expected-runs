@@ -67,19 +67,42 @@ frontend locally.
 
 ### Real run (uploads to Blob)
 
-Requires `WEBAPP_STORAGE_CONNECTION_STRING` (and optionally
+Requires `WEBAPP_STORAGE_ACCOUNT_URL` (and optionally
 `WEBAPP_BUNDLE_CONTAINER`, default `bundles`) set in the environment, plus
 `STUFFPLUS_DATA` / `STUFFPLUS_WORKDIR` (or pass `--data`/`--workdir`
-explicitly):
+explicitly). The storage setting is checked before the scorers run, so a missing
+one fails in seconds rather than after a full scoring pass.
 
 ```
 python -m webapp_publisher.publish
 ```
 
+### Storage sign-in
+
+The publisher signs in to Blob storage with your Entra identity, not the
+account key (`webapp_publisher/storage.py`). Set
+`WEBAPP_STORAGE_ACCOUNT_URL=https://stbaseballpitchingud.blob.core.windows.net`
+and run `az login` first; `DefaultAzureCredential` picks that sign-in up. The
+person running it needs **Storage Blob Data Contributor** on
+`stbaseballpitchingud` (it writes `bundles` and, with `COMMAND_PULL_TAGS=1`,
+reads `session-tags`). The display-policy check only reads, so Storage Blob
+Data Reader is enough for it.
+
+The az CLI on this machine is a venv shim that is not on PATH, and
+`DefaultAzureCredential` finds az by searching PATH. Set `AZ_CLI_DIR` to the
+folder holding `az.bat` (here `C:\az\venv\Scripts`) and the publisher adds it
+to its own PATH when az is not already findable. Without it, identity runs fail
+with "Azure CLI not found", which is a PATH problem, not a missing install.
+
+`WEBAPP_STORAGE_CONNECTION_STRING` still works and wins when set, for a local
+Azurite run. Leave it out of `.env` for real runs: key access on
+`stbaseballpitchingud` is being turned off, after which a key-based string is
+refused with a 403.
+
 ### Env file
 
-Copy `.env.example` to `webapp_publisher/.env` and fill in the real
-connection string (and `STUFFPLUS_YEARS`, `STUFFPLUS_DATA`,
+Copy `.env.example` to `webapp_publisher/.env` and fill in
+`WEBAPP_STORAGE_ACCOUNT_URL` and `AZ_CLI_DIR` (and `STUFFPLUS_YEARS`, `STUFFPLUS_DATA`,
 `STUFFPLUS_WORKDIR`, etc). `publish.py` auto-loads `webapp_publisher/.env`
 at startup via `python-dotenv` (best-effort: if `python-dotenv` isn't
 installed, or the file doesn't exist, it degrades gracefully and falls
@@ -145,7 +168,7 @@ Inputs, all optional (a publish without them ships an empty section with a note)
 - `COMMAND_TAGS_DIR`: a local mirror of the app api's `session-tags` container,
   same layout (`<date>/<pitcherId>/<sessionId>.json`).
 - `COMMAND_PULL_TAGS=1` (or `--pull-tags`): mirror that container first,
-  read-only, using `WEBAPP_STORAGE_CONNECTION_STRING`, into `COMMAND_TAGS_DIR` or
+  read-only, with the same storage sign-in as the upload, into `COMMAND_TAGS_DIR` or
   `<workdir>/session_tags`. `COMMAND_TAGS_CONTAINER` overrides the name.
 - `COMMAND_PITCH_ROOTS`: `;`-separated roots of `<year>/<month>/<day>` TrackMan
   practice CSVs. They must carry `UTCDateTime` to time-anchor the tags; API pulls

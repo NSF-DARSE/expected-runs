@@ -200,25 +200,28 @@ def from_dir(path, allowed):
 
 
 def container_client(account, container):
-    """Prefer the same connection string the publisher uses.
+    """Sign in the same way the publisher does (webapp_publisher/storage.py).
 
-    Not a convenience. The check has to run in the environment that publishes, and that
-    environment authenticates with WEBAPP_STORAGE_CONNECTION_STRING. DefaultAzureCredential
-    needs the az CLI on PATH, which it is not here (the install is a venv shim called by full
-    path), so leaning on it alone makes the check fail closed every time -- and a check that
-    always fails gets switched off.
+    The check has to run in the environment that publishes, so it reads the same settings:
+    WEBAPP_STORAGE_CONNECTION_STRING when set, otherwise an Entra identity against the account
+    named by --account or, failing that, WEBAPP_STORAGE_ACCOUNT_URL. DefaultAzureCredential
+    needs az on PATH, which it is not here (the install is a venv shim called by full path);
+    storage.py puts AZ_CLI_DIR on PATH for that reason, so identity mode no longer fails closed
+    every time. Identity mode needs Storage Blob Data Reader on the account.
     """
-    from azure.storage.blob import ContainerClient
-    conn = os.environ.get("WEBAPP_STORAGE_CONNECTION_STRING")
-    if conn:
-        print("  auth: WEBAPP_STORAGE_CONNECTION_STRING")
-        return ContainerClient.from_connection_string(conn, container)
-    if not account:
-        raise RuntimeError("no WEBAPP_STORAGE_CONNECTION_STRING and no --account given.")
-    from azure.identity import DefaultAzureCredential
-    print("  auth: Azure AD (needs Storage Blob Data Reader)")
-    return ContainerClient("https://%s.blob.core.windows.net" % account, container,
-                           credential=DefaultAzureCredential())
+    import pathlib
+    import sys
+    root = str(pathlib.Path(__file__).resolve().parents[1])
+    if root not in sys.path:  # run as a plain script, not -m
+        sys.path.insert(0, root)
+    from webapp_publisher import storage
+
+    settings = storage.storage_settings()
+    if account:
+        settings["account_url"] = "https://%s.blob.core.windows.net" % account
+    storage.require_storage(settings, "Container mode")
+    print("  auth: %s" % storage.auth_label(settings))
+    return storage.container_client(container, **settings)
 
 
 def read_blobs(cc, names):
@@ -252,8 +255,10 @@ def main() -> int:
     g.add_argument("--bundle", help="Local bundle directory to check before upload.")
     g.add_argument("--account", nargs="?", const="", default=None,
                    help="Check the deployed container. Uses "
-                        "WEBAPP_STORAGE_CONNECTION_STRING when set; otherwise pass the "
-                        "storage account name and hold Storage Blob Data Reader.")
+                        "WEBAPP_STORAGE_CONNECTION_STRING when set; otherwise signs in "
+                        "with your Entra identity against this storage account name (or "
+                        "WEBAPP_STORAGE_ACCOUNT_URL when no name is given) and needs "
+                        "Storage Blob Data Reader.")
     ap.add_argument("--container",
                     help="Blob container to read in --account mode. No default on purpose: a "
                          "wrong container name lists zero blobs and reads as 'nothing "

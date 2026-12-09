@@ -15,6 +15,7 @@ from webapp_publisher.build_pitcher_bundle import (
 )
 from webapp_publisher.build_command_bundle import build_command_section, resolve_tags_dir
 from webapp_publisher.schema import validate_bundle, validate_command_pairs, validate_pitcher_bundle
+from webapp_publisher.storage import auth_label, require_storage, storage_settings
 from webapp_publisher.upload import upload_bundle
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -160,13 +161,19 @@ def main() -> int:
     ap.add_argument("--pull-tags", action="store_true",
                     default=os.environ.get("COMMAND_PULL_TAGS") == "1",
                     help="Mirror the session-tags container before building Command+ "
-                         "(read-only; uses WEBAPP_STORAGE_CONNECTION_STRING).")
+                         "(read-only; uses WEBAPP_STORAGE_ACCOUNT_URL, or "
+                         "WEBAPP_STORAGE_CONNECTION_STRING when set).")
     ap.add_argument("--dry-run", action="store_true")
     args = ap.parse_args()
     if not args.data or not args.workdir:
         ap.error("--data and --workdir (or STUFFPLUS_DATA/STUFFPLUS_WORKDIR) required")
 
     years = resolve_years(args.years)
+    storage = storage_settings()
+    if not args.dry_run:
+        # Checked before the scorers run, not after: they take minutes, and a
+        # missing setting should not cost a full scoring pass to find out.
+        require_storage(storage, "Uploading the bundle")
     season = args.season if args.season is not None else default_season(years)
     data_through = args.data_through if args.data_through is not None else derive_data_through(args.data, season, args.team)
 
@@ -186,7 +193,8 @@ def main() -> int:
     command = build_command_section(
         tags_dir=resolve_tags_dir(args.tags_dir, args.workdir, args.pull_tags),
         pitch_roots=args.pitch_roots, pull=args.pull_tags,
-        connection_string=os.environ.get("WEBAPP_STORAGE_CONNECTION_STRING"),
+        connection_string=storage["connection_string"],
+        account_url=storage["account_url"],
         container=os.environ.get("COMMAND_TAGS_CONTAINER", "session-tags"))
     validate_command_pairs(command)
     bundle["command_pairs.json"] = command
@@ -203,9 +211,11 @@ def main() -> int:
         print(f"[dry-run] wrote {len(bundle)} files to {out}")
         return 0
 
-    conn = os.environ["WEBAPP_STORAGE_CONNECTION_STRING"]
     container = os.environ.get("WEBAPP_BUNDLE_CONTAINER", "bundles")
-    names = upload_bundle(bundle, connection_string=conn, container=container)
+    print(f"[publish] storage auth: {auth_label(storage)}")
+    names = upload_bundle(bundle, container=container,
+                          connection_string=storage["connection_string"],
+                          account_url=storage["account_url"])
     print(f"uploaded {len(names)} files to {container}: {names} (season {season}, data through {data_through})")
     return 0
 

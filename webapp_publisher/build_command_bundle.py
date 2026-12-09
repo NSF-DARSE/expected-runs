@@ -8,7 +8,8 @@ Inputs (all optional, so a publish without Command+ inputs still ships):
                           (<date>/<pitcherId>/<sessionId>.json)
   COMMAND_PULL_TAGS=1     mirror that container into COMMAND_TAGS_DIR (or
                           <workdir>/session_tags) first, read-only, using
-                          WEBAPP_STORAGE_CONNECTION_STRING
+                          WEBAPP_STORAGE_ACCOUNT_URL (identity) or
+                          WEBAPP_STORAGE_CONNECTION_STRING when set
   COMMAND_TAGS_CONTAINER  default "session-tags"
   COMMAND_PITCH_ROOTS     os.pathsep-separated roots of <year>/<month>/<day> TrackMan
                           practice CSVs carrying UTCDateTime
@@ -30,6 +31,8 @@ if str(_ANALYSIS) not in sys.path:
 
 import command_pairs as cp  # noqa: E402
 
+from webapp_publisher.storage import container_client, require_storage  # noqa: E402
+
 
 def resolve_tags_dir(tags_dir: str | None, workdir: str, pull: bool) -> str | None:
     if tags_dir:
@@ -41,14 +44,17 @@ def resolve_tags_dir(tags_dir: str | None, workdir: str, pull: bool) -> str | No
 
 def build_command_section(*, tags_dir: str | None, pitch_roots: str | None,
                           pull: bool = False, connection_string: str | None = None,
+                          account_url: str | None = None,
                           container: str = "session-tags") -> dict:
     if pull:
-        if not connection_string:
-            raise ValueError("COMMAND_PULL_TAGS is set but WEBAPP_STORAGE_CONNECTION_STRING is not")
+        require_storage({"connection_string": connection_string, "account_url": account_url},
+                        "COMMAND_PULL_TAGS")
         if not tags_dir:
             raise ValueError("COMMAND_PULL_TAGS needs a destination directory")
         os.makedirs(tags_dir, exist_ok=True)
-        n = cp.pull_tag_sessions(connection_string, container, tags_dir)
+        client = container_client(container, connection_string=connection_string,
+                                  account_url=account_url)
+        n = cp.pull_tag_sessions(client, tags_dir)
         print(f"[command] mirrored {n} tag sessions from container {container!r}")
 
     if not tags_dir:

@@ -101,15 +101,14 @@ def read_tag_sessions(root: str) -> list[dict]:
     return sessions
 
 
-def pull_tag_sessions(connection_string: str, container: str, dest: str) -> int:
+def pull_tag_sessions(client, dest: str) -> int:
     """Mirror the api's tag container into `dest`, same relative paths. Returns count.
 
-    Read-only against Azure. Only date-prefixed session blobs are copied; the app's
+    `client` is an azure.storage.blob ContainerClient for the tag container; the
+    caller decides how it signs in (webapp_publisher/storage.py). Read-only
+    against Azure. Only date-prefixed session blobs are copied; the app's
     settings blob is not a session and stays in the container.
     """
-    from azure.storage.blob import ContainerClient  # lazy: tests never need Azure
-
-    client = ContainerClient.from_connection_string(connection_string, container)
     n = 0
     for blob in client.list_blobs():
         first = blob.name.split("/", 1)[0]
